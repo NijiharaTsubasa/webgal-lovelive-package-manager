@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { compareVersions, latestEngine, engineUpgradeStatus, upgradeEngine } = require('../electron/engine-upgrade.cjs');
+const { compareVersions, fillMissingConfigEntries, latestEngine, engineUpgradeStatus, upgradeEngine } = require('../electron/engine-upgrade.cjs');
 
 async function engine(root, version, id = 'webgal-lovelive.lovelive', content = 'new') {
   await fs.mkdir(path.join(root, 'assets'), { recursive: true });
@@ -83,6 +83,42 @@ test('engine versions compare numeric components, prereleases and build metadata
   assert.throws(() => compareVersions(undefined, '0.2.0'), /无法识别/);
 });
 
+test('config completion appends only missing keys and keeps existing values and line endings', () => {
+  assert.equal(fillMissingConfigEntries(''), 'Legacy_Expression_Blend_Mode: true;\n');
+  assert.equal(fillMissingConfigEntries('Game_name:a;\n'), 'Game_name:a;\nLegacy_Expression_Blend_Mode: true;\n');
+  assert.equal(fillMissingConfigEntries('Game_name:a;\r\n'), 'Game_name:a;\r\nLegacy_Expression_Blend_Mode: true;\r\n');
+  assert.equal(fillMissingConfigEntries('Game_name:a;'), 'Game_name:a;\nLegacy_Expression_Blend_Mode: true;\n');
+  assert.equal(fillMissingConfigEntries('Game_name:a;\nLegacy_Expression_Blend_Mode: false;\n'), null);
+  assert.equal(fillMissingConfigEntries('Game_name:a;\nLegacy_Expression_Blend_Mode:true;\n'), null);
+  assert.equal(fillMissingConfigEntries('\uFEFFGame_name:a;\n'), 'Game_name:a;\nLegacy_Expression_Blend_Mode: true;\n');
+});
+
+test('engine upgrade adds missing config default without touching existing entries', async () => setup(async (root, engines, project) => {
+  await engine(path.join(engines, 'latest'), '0.2.0');
+  await engine(project, '0.1.0', undefined, 'old');
+  const configFile = path.join(project, 'game/config.txt');
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await fs.writeFile(configFile, 'Game_name: 我的工程;\nStage_Width: 1920;\n', 'utf8');
+  await upgradeEngine(root, project);
+  const text = await fs.readFile(configFile, 'utf8');
+  assert.equal(text, 'Game_name: 我的工程;\nStage_Width: 1920;\nLegacy_Expression_Blend_Mode: true;\n');
+}));
+
+test('engine upgrade preserves an explicit false value and missing config file', async () => setup(async (root, engines, project) => {
+  await engine(path.join(engines, 'latest'), '0.2.0');
+  await engine(project, '0.1.0', undefined, 'old');
+  const configFile = path.join(project, 'game/config.txt');
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  const explicit = 'Game_name: 我的工程;\nLegacy_Expression_Blend_Mode: false;\n';
+  await fs.writeFile(configFile, explicit, 'utf8');
+  await upgradeEngine(root, project);
+  assert.equal(await fs.readFile(configFile, 'utf8'), explicit);
+  await fs.unlink(configFile);
+  await engine(project, '0.1.0', undefined, 'old');
+  await upgradeEngine(root, project);
+  await assert.rejects(fs.stat(configFile), { code: 'ENOENT' });
+}));
+
 test('discovers latest LoveLive version from metadata and only offers newer engines', async () => setup(async (root, engines, project) => {
   await engine(project, '0.1.0');
   assert.equal(await engineUpgradeStatus(root, project), null);
@@ -112,11 +148,13 @@ test('engine upgrade replaces complete directories and version file, preserving 
   await fs.mkdir(path.join(source, 'lib/extra'));
   await fs.writeFile(path.join(source, 'lib/extra/new.js'), 'new library');
   await fs.writeFile(path.join(project, 'lib/obsolete.js'), 'old library');
-  const preserved = ['game/scene/start.txt', 'game/3d/figure/model/config.json', 'game/3d/motion/test.motionbin', 'game/config.txt', 'manifest.json'];
+  const preserved = ['game/scene/start.txt', 'game/3d/figure/model/config.json', 'game/3d/motion/test.motionbin', 'manifest.json'];
   for (const relative of preserved) {
     await fs.mkdir(path.dirname(path.join(project, relative)), { recursive: true });
     await fs.writeFile(path.join(project, relative), 'keep');
   }
+  await fs.mkdir(path.join(project, 'game'), { recursive: true });
+  await fs.writeFile(path.join(project, 'game/config.txt'), 'keep');
   const result = await upgradeEngine(root, project);
   assert.equal(result.engineVersion, '0.2.0');
   assert.deepEqual(await fs.readdir(path.join(project, 'assets')), ['new.js']);
@@ -130,6 +168,8 @@ test('engine upgrade replaces complete directories and version file, preserving 
   for (const relative of preserved) {
     assert.equal(await fs.readFile(path.join(project, relative), 'utf8'), 'keep');
   }
+  // 工程配置内容保留，仅补入缺失的默认项。
+  assert.equal(await fs.readFile(path.join(project, 'game/config.txt'), 'utf8'), 'keep\nLegacy_Expression_Blend_Mode: true;\n');
   assert.equal((await engineUpgradeStatus(root, project)).available, false);
   assert.equal((await fs.readdir(project)).some(name => name.startsWith('.engine-upgrade-')), false);
   assert.equal((await upgradeEngine(root, project)).engineVersion, '0.2.0');

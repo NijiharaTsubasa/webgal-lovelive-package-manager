@@ -7,6 +7,27 @@ const engineId = 'webgal-lovelive.lovelive';
 const replacementDirectories = ['assets', 'game/3d/runtime', 'lib'];
 const replacements = [...replacementDirectories, 'index.html', 'webgal-engine.json'];
 const llasThemeName = 'LoveLive! All Stars Theme';
+// 老工程的 config.txt 由 Terre 从上游模板复制，缺少 MyGO 后期新增的键。
+// 升级引擎时只补缺失项，已有值一律保留。
+const configDefaults = [
+  ['Legacy_Expression_Blend_Mode', 'true'],
+];
+const configLine = /^(?:\uFEFF)?\s*([^:#;]+?)\s*:(.*)$/;
+
+/** 返回补入缺失配置项后的 config.txt 内容；全部键已存在时返回 null。 */
+function fillMissingConfigEntries(source) {
+  const text = source.replace(/^\uFEFF/, '');
+  const present = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const match = configLine.exec(line);
+    if (match) present.add(match[1]);
+  }
+  const missing = configDefaults.filter(([key]) => !present.has(key));
+  if (!missing.length) return null;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const separator = text === '' || text.endsWith('\n') ? '' : eol;
+  return text + separator + missing.map(([key, value]) => `${key}: ${value};${eol}`).join('');
+}
 
 async function themeUpgrade(applicationDirectory, projectRoot) {
   let current;
@@ -149,6 +170,17 @@ async function upgradeEngine(applicationDirectory, projectRoot, operations = fs)
         return true;
       } });
     }
+    // config.txt 不在替换清单内，升级后单独补入缺失的默认配置项。
+    const configFile = await ordinaryPath(target, 'game/config.txt');
+    let configText = null;
+    try { configText = await fs.readFile(configFile, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const filledConfig = configText === null ? null : fillMissingConfigEntries(configText.replace(/^\uFEFF/, ''));
+    if (filledConfig !== null) {
+      await fs.mkdir(path.dirname(path.join(staged, 'game/config.txt')), { recursive: true });
+      await fs.writeFile(path.join(staged, 'game/config.txt'), filledConfig, 'utf8');
+      plan.push({ relative: 'game/config.txt', root: target, sourceRelative: 'game/config.txt', directory: false });
+    }
     for (const { relative } of plan) {
       const filename = await ordinaryPath(target, relative, true);
       const backup = path.join(previous, relative);
@@ -176,4 +208,4 @@ async function upgradeEngine(applicationDirectory, projectRoot, operations = fs)
     if (!keepPrevious) await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-module.exports = { compareVersions, latestEngine, engineUpgradeStatus, upgradeEngine };
+module.exports = { compareVersions, fillMissingConfigEntries, latestEngine, engineUpgradeStatus, upgradeEngine };
