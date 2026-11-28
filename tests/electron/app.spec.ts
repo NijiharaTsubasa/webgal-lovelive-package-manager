@@ -28,6 +28,7 @@ async function testProjects() {
   await fixtures.createPacked(join(root, 'packed'), modelPackages, fixtures.createPreviewImage());
   await mkdir(join(root, 'others'));
   await fixtures.createZip(join(root, 'others', 'hasunosora_motions.zip'), [['hasunosora/test.motionbin', 'test-motion']]);
+  await fixtures.createZip(join(root, 'others', 'background.zip'), [['test/scene.png', fixtures.createPreviewImage()]]);
   await writeFile(join(root, 'others', 'kaho_02070.png'), fixtures.createPreviewImage());
   await writeFile(join(root, 'resources.json'), JSON.stringify(resourcePackages));
   const catalogServer = await packageServer.createPackageServer(join(root, 'packed'));
@@ -69,6 +70,7 @@ test('desktop browsing, previews and resource installation', async () => {
     await expect(page.getByTestId('unpacked-size')).toHaveAttribute('title', `${selectedModel.unpackedBytes.toLocaleString('zh-CN')} 字节`);
     await page.getByRole('button', { name: '下载并安装', exact: true }).click();
     await expect(page.getByRole('button', { name: '重新下载', exact: true })).toBeEnabled();
+    await expect(page.locator('footer').getByRole('status')).toHaveText(`“${modelPackages[4].description}”已安装。`);
     await expect(page.locator('.grid .card').first().locator('.installed-badge')).toBeVisible();
     expect(await readFile(join(gamesRoot, '工程甲', 'game', modelPackages[4].installPath, 'model.glb'), 'utf8')).toBe('test-model-content');
     await page.getByRole('button', { name: '动作3', exact: true }).click();
@@ -104,6 +106,9 @@ test('desktop browsing, previews and resource installation', async () => {
       return Math.round(preview.getBoundingClientRect().top - card.getBoundingClientRect().top);
     }));
     expect(previewOffsets.every(offset => offset === 1)).toBe(true);
+    await page.locator('.resource-card').filter({ has: page.getByRole('heading', { name: '背景包', exact: true }) }).click();
+    await page.getByRole('button', { name: '下载并安装', exact: true }).click();
+    await expect(page.locator('footer').getByRole('status')).toHaveText('“背景包”已安装。');
     await page.getByRole('button', { name: '模型8', exact: true }).click();
     await page.getByRole('button', { name: '全部模型', exact: true }).last().click();
     await page.getByRole('textbox', { name: '搜索资源' }).fill('高坂穗乃果');

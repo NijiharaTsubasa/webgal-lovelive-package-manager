@@ -139,7 +139,8 @@ export default function App() {
     try {
       if ('path' in item) await window.packageManager!.installModel(project!.id, item.path, overwrite);
       else await window.packageManager!.installResource(project!.id, item.url, overwrite);
-      setNotice(`“${item.description || item.name}”已安装。`);
+      const name = 'path' in item ? item.description || item.name : item.name;
+      setNotice(`“${name}”已安装。`);
       setCheckRevision(value => value + 1);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
